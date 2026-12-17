@@ -1,0 +1,14 @@
+.runtime/
+.deps/
+.venv*/
+node_modules/
+__pycache__/
+*.py[cod]
+*.log
+.env
+.env.*
+.mobile-gateway/
+*.exe
+*.zip
+/BleHid-Cli-*/
+/iPhoneMirror-*/
