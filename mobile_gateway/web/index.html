@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>手机控制台</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <script defer src="/assets/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div><p class="product">Mobile Device Gateway</p><h1>手机控制台</h1></div>
+    <nav aria-label="接口"><a href="/docs" target="_blank" rel="noopener">API 文档 ↗</a></nav>
+  </header>
+  <main>
+    <form id="login" class="login panel" hidden>
+      <label for="token">网关访问令牌</label>
+      <div class="fields"><input id="token" type="password" required autocomplete="current-password"><button>连接</button></div>
+      <p class="hint">本机令牌保存在 mobile_gateway/.runtime/token.txt。</p>
+    </form>
+    <div id="workspace" class="workspace" hidden>
+      <section class="panel display" aria-label="实时画面">
+        <div class="display-header">
+          <h2>实时画面</h2>
+          <div class="display-actions">
+            <span id="resolution">等待投屏</span>
+            <button id="home" type="button" title="返回 iPhone 主屏幕（Home）" disabled>Home</button>
+            <button id="app-switcher" type="button" title="打开 iPhone 多任务视图" disabled>多任务</button>
+          </div>
+        </div>
+        <div id="screen" class="stage" tabindex="0" aria-label="iPhone 操作区">
+          <div id="placeholder" class="placeholder">
+            <span class="phone-outline" aria-hidden="true"></span>
+            <p>在 iPhone 上打开「控制中心 → 屏幕镜像」</p>
+            <strong id="receiver-name">Mobile Agent AirPlay</strong>
+          </div>
+          <img id="feed" alt="iPhone 实时屏幕" draggable="false" hidden>
+        </div>
+        <div class="display-footer">
+          <span>点击、拖动或长按画面。选中画面后可使用键盘。</span>
+          <div class="frame-links">
+            <a id="snapshot" href="/api/v1/image.jpg" target="_blank" rel="noopener" hidden>查看截图 ↗</a>
+            <a id="structure" href="/api/v1/tree" target="_blank" rel="noopener" hidden>查看结构树 ↗</a>
+          </div>
+        </div>
+      </section>
+      <aside class="panel controls">
+        <h2>设备连接</h2>
+        <dl class="connections">
+          <div><dt>AirPlay</dt><dd id="airplay-state">等待连接</dd></div>
+          <div><dt>蓝牙 HID</dt><dd id="ble-state">等待连接</dd></div>
+        </dl>
+        <label for="video-source">AirPlay 画面</label>
+        <select id="video-source"></select>
+        <label for="bluetooth-peer">蓝牙设备</label>
+        <select id="bluetooth-peer"></select>
+        <p class="hint">在 iPhone 的「辅助触控 → 设备 → 蓝牙设备」连接这台电脑，然后绑定两个通道。</p>
+        <button id="bind" type="button" disabled>绑定并启用控制</button>
+        <div class="keyboard">
+          <h2>键盘输入</h2>
+          <form id="type-form">
+            <label for="text">发送文本</label>
+            <div class="fields"><input id="text" maxlength="128" placeholder="英文、数字和常用符号" disabled><button id="send" disabled>发送</button></div>
+          </form>
+          <div id="keys" class="keys">
+            <button type="button" data-key="Escape" disabled>Esc</button>
+            <button type="button" data-key="Backspace" disabled>退格</button>
+            <button type="button" data-key="Enter" disabled>回车</button>
+          </div>
+        </div>
+        <div class="keyboard">
+          <h2>快捷键</h2>
+          <div class="keys shortcut-buttons" id="shortcut-buttons"></div>
+          <details id="shortcut-editor">
+            <summary>配置快捷键</summary>
+            <form id="shortcut-form">
+              <label for="shortcut-select">编辑或新建</label>
+              <select id="shortcut-select"><option value="">新建快捷键</option></select>
+              <label for="shortcut-name">按钮名称</label>
+              <input id="shortcut-name" maxlength="32" required>
+              <label for="shortcut-key">发送到 iPhone 的键</label>
+              <input id="shortcut-key" list="shortcut-key-options" maxlength="20" placeholder="例如 c、Space、AppSwitcher" required>
+              <datalist id="shortcut-key-options">
+                <option value="Home"><option value="AppSwitcher"><option value="Space">
+                <option value="Tab"><option value="Enter"><option value="Escape">
+                <option value="ArrowUp"><option value="ArrowDown"><option value="ArrowLeft"><option value="ArrowRight">
+              </datalist>
+              <fieldset>
+                <legend>组合键</legend>
+                <label><input type="checkbox" name="modifier" value="Meta">⌘</label>
+                <label><input type="checkbox" name="modifier" value="Control">Ctrl</label>
+                <label><input type="checkbox" name="modifier" value="Alt">Alt</label>
+                <label><input type="checkbox" name="modifier" value="Shift">Shift</label>
+              </fieldset>
+              <label for="shortcut-trigger">电脑功能键（可选，画面聚焦时）</label>
+              <select id="shortcut-trigger"><option value="">仅按钮和 API</option></select>
+              <div class="keys"><button>保存</button><button id="shortcut-delete" class="secondary" type="button" hidden>删除</button></div>
+            </form>
+          </details>
+        </div>
+      </aside>
+    </div>
+    <p id="message" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>

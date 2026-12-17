@@ -1,0 +1,26 @@
+{
+  "providers": {
+    "mobile-worker": {
+      "name": "Mobile Worker",
+      "baseUrl": "https://ai.v.qxhua21.cn/v1",
+      "api": "openai-completions",
+      "apiKey": "$MOBILE_PI_MODEL_KEY",
+      "compat": {
+        "supportsStore": false,
+        "supportsDeveloperRole": false,
+        "supportsReasoningEffort": false,
+        "maxTokensField": "max_tokens"
+      },
+      "models": [
+        {
+          "id": "qwen35-9b",
+          "name": "Qwen3.5 9B Mobile Worker",
+          "reasoning": false,
+          "input": ["text"],
+          "contextWindow": 16384,
+          "maxTokens": 4096
+        }
+      ]
+    }
+  }
+}

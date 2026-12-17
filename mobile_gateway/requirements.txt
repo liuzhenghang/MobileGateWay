@@ -1,0 +1,9 @@
+fastapi>=0.115,<1
+uvicorn>=0.30,<1
+numpy>=2,<3
+Pillow>=11,<14
+pywin32>=308
+winrt-runtime>=3
+winrt-Windows.Devices.Bluetooth
+winrt-Windows.Devices.Bluetooth.GenericAttributeProfile
+winrt-Windows.Storage.Streams
