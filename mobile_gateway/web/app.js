@@ -1,6 +1,7 @@
 const $ = id => document.getElementById(id);
 const api = "/api/v1";
 let status = null;
+let running = false;
 let streamSource = null;
 let gesture = null;
 let pending = false;
@@ -57,8 +58,12 @@ function showStream() {
 
 function render(data) {
   status = data;
-  $("login").hidden = true;
-  $("workspace").hidden = false;
+  if (profile && (profile.model !== data.agent_model || profile.ready !== data.agent_ready)
+      && !$("model-dialog").open) getModel();
+  $("live-dot").classList.toggle("on", !!data.frame);
+  $("bound").textContent = data.control_ready ? "已就绪" : data.binding ? "已掉线" : "未绑定";
+  $("bound").classList.toggle("on", data.control_ready);
+  $("pair-help").hidden = data.control_ready;
   $("receiver-name").textContent = data.receiver.name;
   $("airplay-state").textContent = data.airplay.length ? "已收到画面" : data.receiver.ready ? "等待投屏" : "接收端未就绪";
   $("ble-state").textContent = data.bluetooth.peers.length ? "已订阅" : data.bluetooth.advertising ? "等待配对" : "未广播";
@@ -76,32 +81,31 @@ function render(data) {
     : "等待投屏";
   $("bind").textContent = data.binding ? "解除绑定" : "绑定并启用控制";
   $("bind").classList.toggle("secondary", !!data.binding);
-  $("bind").disabled = !data.binding && (!data.airplay.length || !data.bluetooth.peers.length);
-  $("screen").classList.toggle("active", data.control_ready);
+  $("bind").disabled = running || (!data.binding && (!data.airplay.length || !data.bluetooth.peers.length));
+  $("screen").classList.toggle("active", data.control_ready && !running);
   for (const element of [
     $("home"), $("app-switcher"), $("text"), $("send"),
     ...$("keys").children, ...$("shortcut-buttons").children,
-  ]) element.disabled = !data.control_ready;
+  ]) element.disabled = !data.control_ready || running;
   showStream();
+  updateTaskControls();
 }
 
 async function refresh() {
   try {
-    render(await request("/device"));
+    const data = await request("/device");
+    if (data.receiver.error || data.bluetooth.error) message(data.receiver.error || data.bluetooth.error);
+    render(data);
     if (shortcuts === null) await loadShortcuts();
   } catch (error) {
-    if (error.status === 401) {
-      $("login").hidden = false;
-      $("workspace").hidden = true;
-      $("feed").removeAttribute("src");
-      streamSource = null;
-      shortcuts = null;
-    } else message(error.message);
+    message(error.message);
+    status = null;
+    updateTaskControls();
   }
 }
 
 async function control(action) {
-  if (!status?.control_ready || pending) return;
+  if (running || !status?.control_ready || pending) return;
   pending = true;
   try {
     await request("/control", "POST", {
@@ -117,21 +121,10 @@ async function control(action) {
   }
 }
 
-$("login").addEventListener("submit", async event => {
-  event.preventDefault();
-  try {
-    await request("/session", "POST", { token: $("token").value });
-    $("token").value = "";
-    message("");
-    await refresh();
-  } catch (error) {
-    message(error.status === 401 ? "令牌不正确。" : error.message);
-  }
-});
-
 $("video-source").addEventListener("change", showStream);
 $("bind").addEventListener("click", async () => {
   try {
+    if (!status || running) return;
     if (status.binding) await request("/binding", "DELETE");
     else await request("/binding", "POST", {
       airplay_id: $("video-source").value, bluetooth_id: $("bluetooth-peer").value,
@@ -153,7 +146,7 @@ function position(event) {
 }
 
 $("feed").addEventListener("pointerdown", event => {
-  if (event.button !== 0 || !status?.control_ready || pending) return;
+  if (event.button !== 0 || running || !status?.control_ready || pending) return;
   event.preventDefault();
   $("screen").focus({ preventScroll: true });
   $("feed").setPointerCapture(event.pointerId);
@@ -179,7 +172,7 @@ $("feed").addEventListener("pointerup", event => {
 
 $("feed").addEventListener("pointercancel", () => { gesture = null; });
 $("feed").addEventListener("wheel", event => {
-  if (!status?.control_ready) return;
+  if (running || !status?.control_ready) return;
   event.preventDefault();
   const now = performance.now();
   if (now - lastWheel < 100 || !event.deltaY) return;
@@ -188,7 +181,7 @@ $("feed").addEventListener("wheel", event => {
 }, { passive: false });
 
 $("screen").addEventListener("keydown", event => {
-  if (!status?.control_ready || event.isComposing || event.repeat) return;
+  if (running || !status?.control_ready || event.isComposing || event.repeat) return;
   const assigned = shortcuts?.find(item => item.trigger === event.key);
   if (assigned && !event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey) {
     event.preventDefault();
@@ -234,7 +227,7 @@ async function loadShortcuts(selected = $("shortcut-select").value) {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = item.name + (item.trigger ? " · " + item.trigger : "");
-    button.disabled = !status?.control_ready;
+    button.disabled = running || !status?.control_ready;
     button.addEventListener("click", () => control({ action: "shortcut", shortcut_id: item.id }));
     return button;
   }));
@@ -286,4 +279,4 @@ async function poll() {
   await refresh();
   setTimeout(poll, 1200);
 }
-poll();
+$("feed").addEventListener("error", () => { streamSource = null; });

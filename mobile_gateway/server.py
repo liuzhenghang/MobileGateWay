@@ -1,30 +1,33 @@
 import argparse
 import asyncio
-from contextlib import asynccontextmanager
-from dataclasses import dataclass
 import json
 import os
-from pathlib import Path
 import secrets
+import sys
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
+import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-import uvicorn
 
-from .airplay import AirPlay, PROFILES
-from .control import ControlError, PROJECT, PhoneHid, key_report, text_key
+from .airplay import PROFILES, AirPlay
+from .control import PROJECT, ControlError, PhoneHid, key_report, text_key
 from .perception import Perception, QwenVision
 from .shortcuts import ShortcutInput, ShortcutStore
+from .skydive.decision import TaskRequest
+from .skydive.model import ModelConfig, UnifiedDualModeLLM, load_model
+from .skydive.runtime import PhoneAgent
 from .tree import compact_tree
-
 
 HERE = Path(__file__).resolve().parent
 COOKIE = "mobile_gateway_session"
-DEFAULT_VISION_URL = "https://ai.v.qxhua21.cn/v1"
+MODEL_PATH = HERE / ".runtime" / "vision.json"
 Unit = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 
 
@@ -62,16 +65,24 @@ class Binding:
 
 
 def create_app(
-    receiver: AirPlay, hid: PhoneHid, token: str, shortcut_path: Path | None = None,
-    *, parser: QwenVision | None = None,
+    receiver: AirPlay, hid: PhoneHid, token: str | None = None, shortcut_path: Path | None = None,
+    *, parser: QwenVision | None = None, config: ModelConfig | None = None,
+    model_path: Path | None = None, model_factory=UnifiedDualModeLLM,
 ):
+    config = config or ModelConfig()
+
+    def vision_parser():
+        if not config.ready:
+            return None
+        return QwenVision(config.base_url, config.model, config.token.get_secret_value(), dialect=config.dialect)
+
     binding = None
     control_lock = asyncio.Lock()
     bluetooth_error = None
     shortcuts = ShortcutStore(shortcut_path or HERE / ".runtime" / "shortcuts.json")
     frame_event = asyncio.Event()
     perception = Perception(
-        lambda: (binding.id, live_frame()) if binding else (None, None), parser
+        lambda: (binding.id, live_frame()) if binding else (None, None), parser or vision_parser()
     )
 
     def signal_frame():
@@ -92,6 +103,7 @@ def create_app(
                 bluetooth_error = str(exc)
             yield
         finally:
+            await agent.stop()
             await hid.stop()
             await asyncio.to_thread(receiver.stop)
             receiver.on_frame = None
@@ -103,13 +115,22 @@ def create_app(
     app.mount("/assets", StaticFiles(directory=HERE / "web"), name="assets")
 
     def valid(candidate):
-        return secrets.compare_digest(candidate.encode("utf-8"), token.encode("utf-8"))
+        return bool(token) and secrets.compare_digest(candidate.encode("utf-8"), token.encode("utf-8"))
 
     def same_origin(request):
-        origin = urlsplit(request.headers.get("origin", ""))
+        try:
+            origin = urlsplit(request.headers.get("origin", ""))
+        except ValueError:
+            return False
         return origin.scheme in {"http", "https"} and origin.netloc == request.headers.get("host")
 
     async def authenticate(request: Request):
+        if not token:
+            if request.headers.get("sec-fetch-site") == "cross-site" or (
+                "origin" in request.headers and not same_origin(request)
+            ):
+                raise HTTPException(403, "请从网关同源页面访问")
+            return
         authorization = request.headers.get("authorization", "")
         scheme, _, supplied = authorization.partition(" ")
         if scheme.lower() == "bearer" and valid(supplied):
@@ -134,7 +155,10 @@ def create_app(
 
     @app.get("/", include_in_schema=False)
     async def index():
-        return FileResponse(HERE / "web" / "index.html", headers={"Cache-Control": "no-cache"})
+        return FileResponse(HERE / "web" / "index.html", headers={
+            "Cache-Control": "no-cache", "X-Frame-Options": "DENY",
+            "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; object-src 'none'",
+        })
 
     @app.post("/api/v1/session", include_in_schema=False, status_code=204)
     async def login(data: Login, request: Request):
@@ -164,6 +188,7 @@ def create_app(
                 "id": frame.sequence, "width": frame.width, "height": frame.height,
                 "timestamp": frame.timestamp, "fps": round(frame.fps, 1),
             } if frame else None,
+            "agent_model": config.model, "agent_ready": config.ready,
             "control_ready": bool(binding and frame and binding.bluetooth_id in peers),
         }, headers={"Cache-Control": "no-store"})
 
@@ -171,6 +196,8 @@ def create_app(
     async def bind(data: BindRequest):
         nonlocal binding
         async with control_lock:
+            if agent.active:
+                raise HTTPException(409, "请先停止 AI 任务再更换绑定")
             if receiver.frame(data.airplay_id) is None or data.bluetooth_id not in hid.peers():
                 raise HTTPException(409, "Select a connected AirPlay source and Bluetooth HID peer")
             binding = Binding(secrets.token_hex(16), data.airplay_id, data.bluetooth_id)
@@ -182,6 +209,7 @@ def create_app(
         nonlocal binding
         async with control_lock:
             binding = None
+            await agent.stop()
             signal_frame()
         return Response(status_code=204)
 
@@ -241,23 +269,24 @@ def create_app(
     async def video(request: Request, source: str | None = None):
         async def frames():
             sequence = 0
+            yield b"--frame\r\n"
             while not await request.is_disconnected():
                 next_frame = frame_event
                 frame = live_frame(source)
                 if frame and frame.sequence != sequence:
                     sequence = frame.sequence
                     headers = (
-                        f"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: {len(frame.jpeg)}\r\n"
+                        f"Content-Type: image/jpeg\r\nContent-Length: {len(frame.jpeg)}\r\n"
                         f"X-Frame-Id: {sequence}\r\n"
                         f"X-Frame-Received-Monotonic-Ns: {frame.received_ns}\r\n"
                         f"X-Frame-Ready-Monotonic-Ns: {frame.ready_ns}\r\n\r\n"
                     )
-                    yield headers.encode("ascii") + frame.jpeg + b"\r\n"
+                    yield headers.encode("ascii") + frame.jpeg + b"\r\n--frame\r\n"
                     continue
                 try:
                     await asyncio.wait_for(next_frame.wait(), timeout=1)
                 except TimeoutError:
-                    pass
+                    sequence = 0  # Refresh static MJPEG for decoders waiting for the next part.
         return StreamingResponse(
             frames(), media_type="multipart/x-mixed-replace; boundary=frame",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
@@ -265,7 +294,12 @@ def create_app(
 
     @app.post("/api/v1/control", dependencies=auth)
     async def control(data: Action):
+        return await dispatch(data)
+
+    async def dispatch(data: Action, *, from_agent=False):
         async with control_lock:
+            if not from_agent and agent.active:
+                raise HTTPException(409, "请先停止 AI 任务再手动操作")
             selected = binding
             if selected is None or data.binding_id != selected.id:
                 raise HTTPException(409, "Bind the AirPlay and Bluetooth devices first")
@@ -276,7 +310,7 @@ def create_app(
                 frame = receiver.frame(selected.airplay_id)
                 if frame is None:
                     raise HTTPException(409, "The bound AirPlay stream disconnected")
-                if position and (data.width, data.height) != (frame.width, frame.height):
+                if (position or from_agent) and (data.width, data.height) != (frame.width, frame.height):
                     raise HTTPException(409, "The screen orientation or frame size changed")
                 return frame
 
@@ -319,54 +353,118 @@ def create_app(
                 raise HTTPException(code, str(exc)) from exc
             return {"ok": True, "sent_after_frame": before_frame}
 
+    def get_bound_frame(binding_id):
+        if not binding or binding.id != binding_id:
+            raise HTTPException(409, "请先绑定手机，或刷新已变更的绑定")
+        frame = receiver.frame(binding.airplay_id)
+        if frame is None or binding.bluetooth_id not in hid.peers():
+            raise HTTPException(409, "投屏或蓝牙已断开")
+        return frame
+
+    async def send_hid(data):
+        return await dispatch(Action.model_validate(data), from_agent=True)
+
+    agent = PhoneAgent(get_bound_frame, send_hid, model_factory)
+
+    def can_configure(request):
+        # Only a direct loopback connection may select the destination for screenshots.
+        return bool(model_path and request.client and request.client.host in ("127.0.0.1", "::1")
+                    and request.url.hostname in ("127.0.0.1", "localhost", "::1")
+                    and not any(k in request.headers for k in ("forwarded", "x-forwarded-for", "x-real-ip")))
+
+    @app.get("/api/v1/agent/model", dependencies=auth)
+    async def model_info(request: Request):
+        return JSONResponse({**config.public(), "editable": can_configure(request)},
+                            headers={"Cache-Control": "no-store"})
+
+    @app.put("/api/v1/agent/model", dependencies=auth)
+    async def configure(request: Request):
+        nonlocal config, perception
+        if not can_configure(request):
+            raise HTTPException(403, "请在网关本机修改模型配置")
+        try:
+            body = await request.json()
+            if not isinstance(body, dict):
+                raise ValueError
+            # Omitting the token keeps it only for the exact same API root.
+            new = ModelConfig.model_validate(body)
+            if "token" not in body and new.base_url == config.base_url:
+                new.token = config.token
+            if not new.ready and body.get("token") != "":
+                raise ValueError
+        except ValueError:
+            raise HTTPException(422, "检查 API 地址、模型名称和密钥") from None
+        if agent.active:
+            raise HTTPException(409, "请先停止任务再修改模型配置")
+        try:
+            new.save(model_path)
+        except OSError:
+            raise HTTPException(500, "无法保存本机配置，请检查目录权限") from None
+        config = new
+        perception = Perception(lambda: (binding.id, live_frame()) if binding else (None, None),
+                                vision_parser())
+        return await model_info(request)
+
+    @app.post("/api/v1/agent/tasks", dependencies=auth, status_code=202)
+    async def start_task(data: TaskRequest):
+        async with control_lock:
+            return agent.start(data, config)
+
+    @app.post("/api/v1/agent/stop", dependencies=auth)
+    async def stop_task():
+        await agent.stop()
+        return agent.state
+
+    @app.get("/api/v1/agent/state", dependencies=auth)
+    async def task_state():
+        return JSONResponse(agent.state, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/v1/agent/events", dependencies=auth)
+    async def task_events(request: Request):
+        async def stream():
+            while not await request.is_disconnected():
+                changed = agent.changed
+                yield "data: " + json.dumps(agent.state, ensure_ascii=False) + "\n\n"
+                while not changed.is_set():
+                    try:
+                        await asyncio.wait_for(changed.wait(), 12)
+                    except TimeoutError:
+                        yield ": keepalive\n\n"
+        return StreamingResponse(stream(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
     return app
-
-
-def load_token():
-    if token := os.environ.get("MOBILE_GATEWAY_TOKEN"):
-        if len(token) < 24:
-            raise SystemExit("MOBILE_GATEWAY_TOKEN must have at least 24 characters")
-        return token
-    runtime = HERE / ".runtime"
-    runtime.mkdir(exist_ok=True)
-    token_path = runtime / "token.txt"
-    try:
-        with token_path.open("x", encoding="ascii") as file:
-            file.write(secrets.token_urlsafe(32) + "\n")
-    except FileExistsError:
-        pass
-    token = token_path.read_text(encoding="ascii").strip()
-    if len(token) < 24:
-        raise SystemExit("The gateway token file is invalid")
-    return token
 
 
 def main():
     parser = argparse.ArgumentParser(description="Serve one iPhone over AirPlay and Bluetooth HID.")
-    parser.add_argument("--bind", default="127.0.0.1")
+    parser.add_argument("--bind", default="0.0.0.0")
     parser.add_argument("--port", default=8765, type=int)
     parser.add_argument("--receiver-name", default="Mobile Agent AirPlay")
     parser.add_argument("--airplay-profile", choices=PROFILES, default="720p30")
     parser.add_argument("--video-fps", type=int, choices=range(10, 61), metavar="10–60", default=30)
-    parser.add_argument("--vision-url", default=os.environ.get("MOBILE_GATEWAY_VISION_URL", DEFAULT_VISION_URL),
+    parser.add_argument("--vision-url", default=os.environ.get("MOBILE_GATEWAY_VISION_URL"),
                         help="Trusted OpenAI-compatible vision API root, including /v1")
-    parser.add_argument("--vision-model", default=os.environ.get("MOBILE_GATEWAY_VISION_MODEL", "qwen35-9b"))
+    parser.add_argument("--vision-model", default=os.environ.get("MOBILE_GATEWAY_VISION_MODEL"))
     parser.add_argument("--vision-token-file", type=Path, default=os.environ.get("MOBILE_GATEWAY_VISION_TOKEN_FILE"))
     parser.add_argument("--airplay-host", type=Path, default=next(
         PROJECT.glob("iPhoneMirror-v1.8.3-win-x64/**/Wireless/iPhoneMirror.WirelessHost.exe"), None
     ))
+    parser.add_argument("--dialect", choices=("deepseek", "openai", "qwen"),
+                        default=os.getenv("MOBILE_GATEWAY_DIALECT"))
     args = parser.parse_args()
+    if sys.platform != "win32":
+        parser.error("AirPlay and BLE HID require Windows")
     if args.airplay_host is None:
         parser.error("Provide the iPhoneMirror v1.8.3 WirelessHost path with --airplay-host")
     receiver = AirPlay(args.airplay_host, args.receiver_name, args.airplay_profile, args.video_fps)
-    token_file = args.vision_token_file
-    if token_file is None and args.vision_url.rstrip("/") == DEFAULT_VISION_URL:
-        token_file = PROJECT / "pi_agent" / ".runtime" / "model-key.txt"
-    screen_parser = QwenVision(
-        args.vision_url, args.vision_model, os.environ.get("MOBILE_GATEWAY_VISION_TOKEN"), token_file,
-    )
-    uvicorn.run(create_app(receiver, PhoneHid(), load_token(), parser=screen_parser),
-                host=args.bind, port=args.port, timeout_graceful_shutdown=3)
+    try:
+        cfg, locked = load_model(args, MODEL_PATH)
+    except (ValueError, OSError):
+        parser.error("Invalid model settings or unreadable token file")
+    print(f"WARNING: No login. Anyone reaching {args.bind}:{args.port} can view and control the phone.")
+    uvicorn.run(create_app(receiver, PhoneHid(), config=cfg, model_path=None if locked else MODEL_PATH),
+                host=args.bind, port=args.port, proxy_headers=False, timeout_graceful_shutdown=3)
 
 
 if __name__ == "__main__":

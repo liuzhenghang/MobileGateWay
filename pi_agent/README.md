@@ -24,7 +24,7 @@
 | `mobile_control` | 支持用节点 ID 点击关联图标，可传 `expect` 等待新页面出现目标文字 |
 | `consult_expert` | 可选，发出文字咨询，由 Worker 执行和验收 |
 
-模型密钥放在 `.runtime/model-key.txt`，网关令牌从 `mobile_gateway/.runtime/token.txt` 读取。Pi 只加载手机工具的扩展，启动器显式限制模型可调用的工具。模型上下文配置从 16K、最多 4K 输出起步。
+模型密钥放在 `.runtime/model-key.txt`，网关免登录，请先在控制台配置结构树模型。Pi 只加载手机工具的扩展，启动器显式限制模型可调用的工具。模型上下文配置从 16K、最多 4K 输出起步。
 
 如要启用专家咨询，使用另一组授权配置，在启动前设置 `MOBILE_PI_EXPERT_URL`（OpenAI 兼容 API 根路径，例如 `https://example.com/v1`）、`MOBILE_PI_EXPERT_MODEL` 和 `MOBILE_PI_EXPERT_TOKEN`。专家调用只传咨询所需的文字与上下文。
 

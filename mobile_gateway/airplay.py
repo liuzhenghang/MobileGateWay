@@ -1,21 +1,23 @@
-from dataclasses import dataclass
-from collections import deque
-from io import BytesIO
 import logging
 import os
-from pathlib import Path
 import struct
 import subprocess
 import threading
 import time
 import uuid
+from collections import deque
+from dataclasses import dataclass
+from io import BytesIO
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
-import pywintypes
-import win32event
-import win32file
-import win32pipe
+
+if os.name == "nt":
+    import pywintypes
+    import win32event
+    import win32file
+    import win32pipe
 
 
 LOG = logging.getLogger(__name__)

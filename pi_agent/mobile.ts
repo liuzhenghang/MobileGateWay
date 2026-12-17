@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
@@ -55,11 +54,7 @@ function result(data: unknown) {
 }
 
 async function request(path: string, signal?: AbortSignal, body?: object) {
-  const tokenFile = process.env.MOBILE_PI_GATEWAY_TOKEN_FILE;
-  if (!tokenFile) throw new Error("请通过 Start-MobileAgent.ps1 启动，以加载网关凭证。");
-  const token = (await readFile(tokenFile, "utf8")).trim();
-  if (!token) throw new Error("手机网关令牌为空。");
-  const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+  const headers = { "Content-Type": "application/json" };
   const timeout = AbortSignal.timeout(path.startsWith("/tree?") ? 60_000 : 9_000);
   const response = await fetch(gateway + path, {
     method: body ? "POST" : "GET",

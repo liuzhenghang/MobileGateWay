@@ -42,14 +42,11 @@ if ($Json) { $piArgs += @('--mode', 'json', '--no-session') }
 if ($Prompt) { $piArgs += $Prompt }
 
 $previousKey = $env:MOBILE_PI_MODEL_KEY
-$previousGatewayToken = $env:MOBILE_PI_GATEWAY_TOKEN_FILE
 try {
     $env:MOBILE_PI_MODEL_KEY = $key
-    $env:MOBILE_PI_GATEWAY_TOKEN_FILE = Join-Path (Split-Path $PSScriptRoot -Parent) 'mobile_gateway/.runtime/token.txt'
     & $node $pi @piArgs
     $piExit = $LASTEXITCODE
 } finally {
     $env:MOBILE_PI_MODEL_KEY = $previousKey
-    $env:MOBILE_PI_GATEWAY_TOKEN_FILE = $previousGatewayToken
 }
 exit $piExit

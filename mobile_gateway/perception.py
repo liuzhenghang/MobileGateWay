@@ -48,13 +48,14 @@ def short_text(value, limit):
 
 
 class QwenVision:
-    def __init__(self, base_url, model, token=None, token_path=None):
+    def __init__(self, base_url, model, token=None, token_path=None, *, dialect="qwen"):
         parts = urlsplit(base_url)
         if (parts.scheme not in ("http", "https") or not parts.hostname
                 or parts.username or parts.password or parts.query or parts.fragment):
             raise ValueError("Provide an HTTP(S) Qwen vision API base URL")
         self.url = base_url.rstrip("/") + "/chat/completions"
         self.name = model
+        self.dialect = dialect
         self.token = token
         self.token_path = token_path
         self.opener = build_opener(ProxyHandler({}), NoRedirects())
@@ -80,7 +81,8 @@ class QwenVision:
                 {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii")}},
                 {"type": "text", "text": VISION_PROMPT},
             ]}],
-            "chat_template_kwargs": {"enable_thinking": False},
+            **({"thinking": {"type": "disabled"}} if self.dialect == "deepseek" else
+               {"chat_template_kwargs": {"enable_thinking": False}} if self.dialect == "qwen" else {}),
             "temperature": 0.2,
             "max_tokens": 3072,
         }).encode("utf-8")

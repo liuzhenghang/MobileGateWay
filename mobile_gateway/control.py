@@ -4,14 +4,28 @@ import math
 import sys
 from pathlib import Path
 
-from winrt.windows.devices.bluetooth.genericattributeprofile import GattCommunicationStatus
-
-
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / "Windows_iPhone_touch"))
 from ios_screen import hid
 from ios_screen.calibration import Calibration
-from ios_screen.hogp import HogpService, _buf
+
+if sys.platform == "win32":
+    from ios_screen.hogp import HogpService, _buf
+    from winrt.windows.devices.bluetooth.genericattributeprofile import (
+        GattCommunicationStatus,
+    )
+else:
+    # Permit protocol tests with an injected receiver and HID transport.
+    class HogpService:
+        def __init__(self):
+            self._reports = {}
+
+        async def start(self):
+            raise RuntimeError("Bluetooth HID requires Windows")
+
+        async def stop(self):
+            pass
+
 
 
 KEYS = {

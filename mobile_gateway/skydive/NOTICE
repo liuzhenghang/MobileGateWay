@@ -1,0 +1,4 @@
+Based on MiG-NJU/MiniSkydive (Apache-2.0)
+https://github.com/liuzhenghang/MiniSkydive/tree/6fd4f8b0fcc6cd08c6319d5dadf5763a9b63faf0
+Modified for MobileGateWay: task-scoped memory, vision requests, cycle detection,
+visual change checks, and the fast/reflect loop adapted to AirPlay and HID.

@@ -12,7 +12,6 @@ from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 
-TOKEN_FILE = Path("C:/Dev/MobileAgent/mobile_gateway/.runtime/token.txt")
 BASE = "http://127.0.0.1:8765/api/v1/"
 POINTERS = ("tap", "move", "long_press", "swipe", "scroll")
 KEY_ACTIONS = ("text", "key", "shortcut")
@@ -37,18 +36,12 @@ HTTP = build_opener(ProxyHandler({}), RejectRedirect())
 def request(route, body=None, query=None):
     if route not in ("device", "image.jpg", "control"):
         raise ValueError("不支持此网关接口。")
-    try:
-        token = TOKEN_FILE.read_text(encoding="utf-8-sig").strip()
-    except OSError as exc:
-        raise GatewayError("找不到手机网关令牌文件。", detail=str(exc)) from exc
-    if not token:
-        raise GatewayError("手机网关令牌为空。")
     url = BASE + route
     if query:
         url += "?" + urlencode({k: v for k, v in query.items() if v is not None})
     payload = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
     req = Request(url, data=payload, method="POST" if body is not None else "GET", headers={
-        "Authorization": f"Bearer {token}", "Content-Type": "application/json",
+        "Content-Type": "application/json",
         "Cache-Control": "no-store",
     })
     try:

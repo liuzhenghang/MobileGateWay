@@ -15,7 +15,6 @@ from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
 
-TOKEN_FILE = ROOT.parent / "mobile_gateway" / ".runtime" / "token.txt"
 POINTER_ACTIONS = {"move", "tap", "long_press", "swipe", "scroll"}
 Action = Literal["tap", "move", "swipe", "long_press", "scroll", "text", "key", "shortcut"]
 Modifier = Literal["Control", "Shift", "Alt", "Meta"]
@@ -43,13 +42,9 @@ observed_nodes = {}
 def gateway(route: Literal["device", "tree", "control"], *, query=None, body=None):
     if route not in ("device", "tree", "control"):
         raise ValueError("不支持此网关接口。")
-    token = TOKEN_FILE.read_text(encoding="utf-8-sig").strip()
-    if not token:
-        raise RuntimeError("手机网关令牌为空。")
     try:
         response = http.request(
             "POST" if body is not None else "GET", route, params=query, json=body,
-            headers={"Authorization": f"Bearer {token}"},
         )
     except httpx.RequestError as exc:
         message = "控制请求结果未知，请先读取结构树确认。" if body is not None else "无法连接手机网关。"

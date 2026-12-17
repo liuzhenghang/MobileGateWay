@@ -3,25 +3,25 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>手机控制台</title>
+  <title>MobileGateWay · 手机控制台</title>
   <link rel="stylesheet" href="/assets/style.css">
   <script defer src="/assets/app.js"></script>
+  <script defer src="/assets/agent.js"></script>
 </head>
 <body>
   <header class="topbar">
-    <div><p class="product">Mobile Device Gateway</p><h1>手机控制台</h1></div>
-    <nav aria-label="接口"><a href="/docs" target="_blank" rel="noopener">API 文档 ↗</a></nav>
+    <div class="brand">
+      <svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#72e5c7"/><g fill="none" stroke="#0d2728" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 24V12l9 9 9-9v12"/><path d="M15 27h6"/></g></svg>
+      <h1>MobileGateWay</h1><span class="sub">手机控制台</span>
+    </div>
+    <nav><span id="network" class="tag">连接中</span><a href="/docs" target="_blank" rel="noopener">API ↗</a>
+      <button type="button" class="secondary" id="settings">模型设置</button></nav>
   </header>
   <main>
-    <form id="login" class="login panel" hidden>
-      <label for="token">网关访问令牌</label>
-      <div class="fields"><input id="token" type="password" required autocomplete="current-password"><button>连接</button></div>
-      <p class="hint">本机令牌保存在 mobile_gateway/.runtime/token.txt。</p>
-    </form>
-    <div id="workspace" class="workspace" hidden>
+    <div class="workspace" id="workspace">
       <section class="panel display" aria-label="实时画面">
         <div class="display-header">
-          <h2>实时画面</h2>
+          <h2><i class="dot" id="live-dot"></i>实时画面</h2>
           <div class="display-actions">
             <span id="resolution">等待投屏</span>
             <button id="home" type="button" title="返回 iPhone 主屏幕（Home）" disabled>Home</button>
@@ -34,10 +34,11 @@
             <p>在 iPhone 上打开「控制中心 → 屏幕镜像」</p>
             <strong id="receiver-name">Mobile Agent AirPlay</strong>
           </div>
+          <div id="marker" aria-hidden="true" hidden></div>
           <img id="feed" alt="iPhone 实时屏幕" draggable="false" hidden>
         </div>
         <div class="display-footer">
-          <span>点击、拖动或长按画面。选中画面后可使用键盘。</span>
+          <span>点击 · 长按 · 拖动 · 键盘</span>
           <div class="frame-links">
             <a id="snapshot" href="/api/v1/image.jpg" target="_blank" rel="noopener" hidden>查看截图 ↗</a>
             <a id="structure" href="/api/v1/tree" target="_blank" rel="noopener" hidden>查看结构树 ↗</a>
@@ -45,7 +46,7 @@
         </div>
       </section>
       <aside class="panel controls">
-        <h2>设备连接</h2>
+        <h2>设备连接<span id="bound" class="tag">未绑定</span></h2>
         <dl class="connections">
           <div><dt>AirPlay</dt><dd id="airplay-state">等待连接</dd></div>
           <div><dt>蓝牙 HID</dt><dd id="ble-state">等待连接</dd></div>
@@ -54,7 +55,7 @@
         <select id="video-source"></select>
         <label for="bluetooth-peer">蓝牙设备</label>
         <select id="bluetooth-peer"></select>
-        <p class="hint">在 iPhone 的「辅助触控 → 设备 → 蓝牙设备」连接这台电脑，然后绑定两个通道。</p>
+        <p class="hint" id="pair-help">在 iPhone 的「辅助触控 → 设备 → 蓝牙设备」连接这台电脑，然后绑定两个通道。</p>
         <button id="bind" type="button" disabled>绑定并启用控制</button>
         <div class="keyboard">
           <h2>键盘输入</h2>
@@ -98,9 +99,45 @@
             </form>
           </details>
         </div>
+        <p class="hint warning">免登录访问 · 仅在可信网络使用</p>
       </aside>
+      <section class="panel agent">
+        <div class="row"><h2><span class="spark">✦</span> AI 任务</h2><button id="model-name" class="chip" type="button">读取模型…</button></div>
+        <form id="task">
+          <textarea id="goal" maxlength="2000" rows="3" aria-label="手机操作指令" required placeholder="输入操作指令，例如打开设置，查看电池电量并告诉我"></textarea>
+          <div class="row">
+            <label class="limit">步数上限 <input type="number" id="limit" value="24" min="1" max="60" required></label>
+            <button id="start" disabled>▶　执行任务</button>
+            <button id="stop" type="button" hidden>■　停止任务</button>
+          </div>
+          <p id="task-hint" class="hint"></p>
+        </form>
+        <div class="row activity"><h2>决策与动作</h2><span id="task-status" class="tag">待命</span></div>
+        <div id="progress" hidden><div></div></div>
+        <div id="timeline" role="log" aria-label="任务事件"></div>
+      </section>
     </div>
     <p id="message" role="status" aria-live="polite"></p>
   </main>
+  <dialog id="model-dialog">
+    <form id="model-form">
+      <div class="row"><h2>视觉模型设置</h2><button type="button" id="close" aria-label="关闭">×</button></div>
+      <p id="model-hint" class="hint"></p>
+      <fieldset id="model-inputs">
+        <label for="dialect">接口类型</label>
+        <select id="dialect"><option value="deepseek">DeepSeek</option><option value="openai">OpenAI 兼容</option><option value="qwen">Qwen / llama.cpp</option></select>
+        <label for="base-url">API 根地址</label>
+        <input id="base-url" type="url" required maxlength="512" placeholder="https://api.deepseek.com/v1">
+        <label for="model">模型名称</label>
+        <input id="model" required maxlength="128" placeholder="deepseek-flash">
+        <label for="api-key">API Key</label>
+        <input id="api-key" type="password" autocomplete="new-password" placeholder="本地模型可留空">
+        <label id="clear-label"><input id="clear-key" type="checkbox"> 清除已保存的密钥</label>
+      </fieldset>
+      <p class="hint">任务和截图会发送到此服务。密钥保存在网关本机 .runtime 目录，网页不回显。</p>
+      <p id="model-error" role="alert"></p>
+      <button id="save-model">保存配置</button>
+    </form>
+  </dialog>
 </body>
 </html>
